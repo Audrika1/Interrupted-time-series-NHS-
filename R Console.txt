@@ -1,0 +1,172 @@
+
+R version 4.6.2 (2026-10-29) -- "Diversified Portfolio"
+Copyright (C) 2026 The R Foundation for Statistical Computing
+Platform: aarch64-apple-darwin23
+
+R is free software and comes with ABSOLUTELY NO WARRANTY.
+You are welcome to redistribute it under certain conditions.
+Type 'license()' or 'licence()' for distribution details.
+
+  Natural language support but running in an English locale
+
+R is a collaborative project with many contributors.
+Type 'contributors()' for more information and
+'citation()' on how to cite R or R packages in publications.
+
+Type 'demo()' for some demos, 'help()' for on-line help, or
+'help.start()' for an HTML browser interface to help.
+Type 'q()' to quit R.
+
+[R.app GUI 1.84 (8658) aarch64-apple-darwin23]
+
+[Workspace restored from /Users/audrika/.RData]
+[History restored from /Users/audrika/.Rapp.history]
+
+> setwd("/Users/audrika/Desktop/PHD/tobin")
+> 
+> # Interrupted time series: national DNA rate around the 1 Oct 2025 online consultation requirement
+> # Requires: install.packages(c("sandwich","lmtest"))
+> library(sandwich); library(lmtest)
+Loading required package: zoo
+
+Attaching package: ‘zoo’
+
+The following objects are masked from ‘package:base’:
+
+    as.Date, as.Date.numeric
+
+> 
+> d <- read.csv("dna_series.csv")            # columns: month (YYYY-MM-DD), dna_rate_pct
+> d$month <- as.Date(d$month)
+> int_date <- as.Date("2025-10-01")
+> 
+> mon <- function(x) as.integer(format(x, "%Y")) * 12 + as.integer(format(x, "%m"))
+> build <- function(d, int_date, oct_dummy = TRUE, outliers = c("2023-09-01","2023-10-01","2023-11-01","2024-07-01"),
++                   slope = TRUE) {
++   d$t      <- mon(d$month) - mon(as.Date("2023-05-01"))        # months since May 2023
++   d$post   <- as.integer(d$month >= int_date)                  # level change
++   d$t_post <- ifelse(d$post == 1, mon(d$month) - mon(int_date), 0)  # slope change
++   if (oct_dummy) d$october <- as.integer(format(d$month, "%m") == "10")
++   for (o in outliers) {
++     o <- as.Date(o)
++     if (o %in% d$month && !(oct_dummy && format(o, "%m") == "10"))
++       d[[paste0("out_", format(o, "%Y_%m"))]] <- as.integer(d$month == o)
++   }
++   d$slope_on <- slope
++   d
++ }
+> fit <- function(d, slope = TRUE) {
++   keep <- setdiff(names(d), c("month", "dna_rate_pct", "slope_on", if (!slope) "t_post"))
++   keep <- keep[sapply(d[keep], function(x) sd(x) > 0)]
++   f <- as.formula(paste("dna_rate_pct ~", paste(keep, collapse = " + ")))
++   m <- lm(f, data = d)
++   list(model = m, vcov = NeweyWest(m, lag = 3, prewhite = FALSE, adjust = FALSE))   # HAC, Bartlett, lag 3
++ }
+> report <- function(name, r) {
++   ct <- coeftest(r$model, vcov. = r$vcov)
++   ci <- coefci(r$model, vcov. = r$vcov)
++   cat("\n==", name, "(n =", nobs(r$model), ") ==\n")
++   print(round(cbind(ct, ci), 3))
++   invisible(ct)
++ }
+> 
+> # A. Main model: October dummy + outlier dummies, level and slope change
+> A <- fit(build(d, int_date)); report("A. Main: level + slope change", A)
+
+== A. Main: level + slope change (n = 41 ) ==
+            Estimate Std. Error t value Pr(>|t|)  2.5 % 97.5 %
+(Intercept)    4.656      0.033 141.640    0.000  4.589  4.723
+t             -0.009      0.002  -4.651    0.000 -0.013 -0.005
+post           0.149      0.068   2.200    0.035  0.011  0.287
+t_post        -0.001      0.008  -0.072    0.943 -0.016  0.015
+october        0.963      0.035  27.444    0.000  0.892  1.035
+out_2023_09    0.840      0.028  30.110    0.000  0.783  0.897
+out_2023_11    0.317      0.026  12.214    0.000  0.264  0.370
+out_2024_07    0.512      0.024  21.428    0.000  0.464  0.561
+> 
+> # B. Level change only
+> B <- fit(build(d, int_date), slope = FALSE); report("B. Level change only", B)
+
+== B. Level change only (n = 41 ) ==
+            Estimate Std. Error t value Pr(>|t|)  2.5 % 97.5 %
+(Intercept)    4.656      0.033 141.620    0.000  4.589  4.723
+t             -0.009      0.002  -4.874    0.000 -0.013 -0.005
+post           0.147      0.056   2.600    0.014  0.032  0.261
+october        0.964      0.027  35.304    0.000  0.909  1.020
+out_2023_09    0.840      0.028  29.888    0.000  0.783  0.897
+out_2023_11    0.317      0.026  12.094    0.000  0.264  0.370
+out_2024_07    0.512      0.024  21.577    0.000  0.464  0.561
+> 
+> # C. Drop all October months
+> dc <- d[format(d$month, "%m") != "10", ]
+> C <- fit(build(dc, int_date, oct_dummy = FALSE)); report("C. Excluding Octobers", C)
+
+== C. Excluding Octobers (n = 38 ) ==
+            Estimate Std. Error t value Pr(>|t|)  2.5 % 97.5 %
+(Intercept)    4.657      0.034 137.032    0.000  4.588  4.727
+t             -0.009      0.002  -4.617    0.000 -0.014 -0.005
+post           0.163      0.076   2.150    0.039  0.008  0.317
+t_post        -0.002      0.010  -0.169    0.867 -0.023  0.019
+out_2023_09    0.839      0.029  29.385    0.000  0.781  0.897
+out_2023_11    0.317      0.026  12.009    0.000  0.263  0.370
+out_2024_07    0.513      0.023  21.996    0.000  0.466  0.561
+> 
+> # D. Start January 2024 (after the 2023 disturbance)
+> dd <- d[d$month >= as.Date("2024-01-01"), ]
+> D <- fit(build(dd, int_date, outliers = "2024-07-01")); report("D. Start Jan 2024", D)
+
+== D. Start Jan 2024 (n = 33 ) ==
+            Estimate Std. Error t value Pr(>|t|)  2.5 % 97.5 %
+(Intercept)    4.533      0.047  96.445    0.000  4.437  4.630
+t             -0.003      0.002  -1.436    0.163 -0.008  0.001
+post           0.097      0.072   1.347    0.189 -0.051  0.245
+t_post        -0.005      0.008  -0.622    0.539 -0.023  0.012
+october        0.990      0.053  18.511    0.000  0.880  1.100
+out_2024_07    0.554      0.028  19.943    0.000  0.497  0.611
+> 
+> # Placebo: fake intervention dates in the pre-period only
+> pre <- d[d$month < int_date, ]
+> fakes <- seq(as.Date("2024-03-01"), as.Date("2025-04-01"), by = "month")
+> pl <- do.call(rbind, lapply(fakes, function(f0) {
++   r  <- fit(build(pre, f0), slope = FALSE)
++   ct <- coeftest(r$model, vcov. = r$vcov)
++   data.frame(placebo_date = f0, level_change_pp = ct["post", 1], p = ct["post", 4])
++ }))
+> cat("\n== Placebo level changes (pre-period only) ==\n"); print(round(pl[, 2:3], 3), row.names = FALSE)
+
+== Placebo level changes (pre-period only) ==
+ level_change_pp     p
+          -0.037 0.514
+           0.009 0.899
+           0.043 0.583
+           0.068 0.412
+           0.108 0.177
+           0.108 0.177
+           0.144 0.055
+           0.134 0.092
+           0.107 0.167
+          -0.066 0.436
+          -0.151 0.175
+          -0.076 0.328
+          -0.026 0.711
+           0.030 0.695
+> cat("Mean |placebo effect|:", round(mean(abs(pl$level_change_pp)), 3),
++     " Max:", round(max(abs(pl$level_change_pp)), 3), "\n")
+Mean |placebo effect|: 0.079  Max: 0.151 
+> 
+> # Plot: observed, fitted, counterfactual
+> dA <- build(d, int_date); mA <- A$model
+> cf <- dA; cf$post <- 0; cf$t_post <- 0
+> png("its_plot_R.png", width = 1500, height = 675, res = 150)
+> plot(d$month, d$dna_rate_pct, pch = 16, col = "grey50", xlab = "Month", ylab = "DNA rate (%)",
++      main = "Interrupted time series: national DNA rate around 1 Oct 2025")
+> lines(d$month, predict(mA), col = "steelblue", lwd = 2)
+> idx <- d$month >= int_date
+> lines(d$month[idx], predict(mA, newdata = cf)[idx], col = "darkorange", lwd = 2, lty = 2)
+> abline(v = int_date, col = "red", lty = 3)
+> legend("topright", c("Observed", "Fitted", "Counterfactual"), pch = c(16, NA, NA), lty = c(NA, 1, 2),
++        col = c("grey50", "steelblue", "darkorange"), bty = "n")
+> dev.off()
+null device 
+          1 
+> 
